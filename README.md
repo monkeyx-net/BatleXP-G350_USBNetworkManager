@@ -4,7 +4,7 @@ Two scripts that switch the USB-C port between **network** and **charge-only**.
 
 | Script | What it does |
 |---|---|
-| `USB_Mode.sh` | Toggles between network and charge. Args: `net`, `charge`, `status` |
+| `USB_Mode.sh` | Toggles between network and charge. Args: `net`, `charge`, `adb`, `status` |
 | `USB_Gadget_Setup.sh` | Run once: switches the port to device mode, then reboots. `restore` undoes it |
 
 Written for ArkOS / dArkOS, ROCKNIX / JELOS, Knulli / Batocera, AmberELEC and muOS. The scripts run as root
@@ -191,9 +191,36 @@ To make nftables or iptables rules permanent, save them the way your distro does
 
 ## Notes
 
-- The gadget is `g_ether` when the kernel has it, otherwise an RNDIS gadget over configfs.
-  The configfs fallback works with Windows and Linux. macOS needs `g_ether`.
-- If the firmware has its own USB/MTP gadget mode enabled, turn it off first.
+- The gadget is `g_ether` when the kernel has it. Otherwise it's a configfs gadget using RNDIS
+  (Windows, Linux), or NCM (Windows 10/11, macOS, Linux) when the kernel has no RNDIS, or ECM
+  (macOS, Linux) as a last resort.
+- RK3566 consoles with a `dwc3` controller (e.g. the Powkiddy RGB30 on Knulli) are supported as well
+  as RK3326 `dwc2` ones. They usually have device mode already, so `USB_Gadget_Setup.sh` isn't needed.
+- Some firmware kernels have no USB network support at all. For example, Knulli on the RGB30
+  (kernel 4.19) has no RNDIS/NCM/ECM, no PPP and no SLIP. There, **USB_Mode** turns on **ADB**
+  instead (also available directly as `USB_Mode.sh adb`), and toggling again turns it off. It doesn't
+  change the firmware's own USB setting. On the PC run `adb shell`, or
+  `adb forward tcp:2222 tcp:22` and then `ssh -p 2222 root@localhost` / `scp -P 2222 …`. This gives a
+  shell and file copies, not internet for the console. Real USB networking needs a kernel built
+  with `CONFIG_USB_CONFIGFS_NCM`.
+- **muOS and AmberELEC on the G350 can't do USB networking or ADB.** Their kernels have the `dwc2` USB
+  driver built host-only. `dmesg` shows `dwc2 ff300000.usb: Configuration mismatch. dr_mode forced to host`,
+  and the device tree setting is ignored, so `USB_Gadget_Setup.sh` can't help. USB host devices
+  (WiFi adapters, pendrives) do work. A true USB network to the PC would need a kernel built with
+  `CONFIG_USB_DWC2_DUAL_ROLE` (or use ArkOS/dArkOS). Instead, on these firmwares **USB_Mode** `net`
+  uses whatever network device is plugged into the port:
+  - a **USB Ethernet adapter** (ASIX, AX88179, SMSC, CDC-ECM/NCM; RTL8153 adapters usually work
+    through their CDC-ECM mode) to your router or PC,
+  - **USB tethering** on a phone (internet for the console),
+  - a Prolific **host-to-host link cable**, if the kernel has `plusb` (it isn't built on muOS/AmberELEC).
+
+  It takes an address by DHCP, or falls back to the fixed 192.168.137.x / 10.42.0.x / 192.168.7.x
+  addresses for a direct cable to a PC. `charge` takes it down again. The port can't charge while an
+  adapter is plugged in, unless you go through a powered hub.
+- If the firmware has its own USB gadget (MTP/ADB, as on Knulli/Batocera), **USB_Mode** pauses it
+  while the network is on and gives the port back to it in charge mode.
+- If binding fails, **USB_Mode** prints the kernel's error and the step that failed, for example
+  `Could not bind fcc00000.dwc3: Device or resource busy (step: bind)`.
 - `USB_Gadget_Setup.sh` patches only DTBs whose `model` matches the running console. It keeps a
   `*.usbnet-orig` backup next to each patched file. In device mode, OTG pendrives don't work;
   `USB_Gadget_Setup.sh restore` brings them back.
